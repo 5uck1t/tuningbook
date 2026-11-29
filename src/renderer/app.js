@@ -2802,7 +2802,10 @@ function renderPublic() {
 //  (web/supabase/003-admin.sql); the database itself refuses everyone else.
 // ======================================================================
 
-const adminState = { users: null, usersError: '', loadingUsers: false, garages: new Map(), loadingGarage: new Set() };
+const adminState = {
+  users: null, usersError: '', loadingUsers: false, garages: new Map(), loadingGarage: new Set(),
+  invites: null, invitesError: '', loadingInvites: false,
+};
 const adminUser = (id) => adminState.users?.find((u) => u.id === id);
 const adminGarage = (id) => adminState.garages.get(id);
 const fmtBytes = (n) => {
@@ -2827,6 +2830,105 @@ async function adminLoadUsers() {
   }
   adminState.loadingUsers = false;
   if (isAdminView()) render();
+}
+
+async function adminLoadInvites() {
+  if (adminState.loadingInvites || !window.api.admin?.listInvites) return;
+  adminState.loadingInvites = true;
+  adminState.invitesError = '';
+  try {
+    adminState.invites = await window.api.admin.listInvites();
+  } catch (err) {
+    adminState.invites = null;
+    adminState.invitesError = /admin_list_invites|schema cache|does not exist/i.test(err.message)
+      ? 'Invite codes aren’t set up yet — run web/supabase/006-invite-codes.sql in the Supabase SQL Editor.'
+      : err.message;
+  }
+  adminState.loadingInvites = false;
+  if (state.view.name === 'admin') render();
+}
+
+const inviteLink = (code) => `${window.api.siteUrl || location.origin + location.pathname}#/invite/${code}`;
+
+function renderInvites() {
+  if (!window.api.admin?.listInvites) return '';
+  const list = adminState.invites;
+  if (!list && !adminState.invitesError) adminLoadInvites();
+  const free = list ? list.filter((i) => !i.used_at).length : 0;
+  const head = `
+    <div class="admin-section-head">
+      <div><h2>Invite codes</h2>
+        <div class="sub">New accounts need an unused code. Each code works once.${list ? ` · ${free} free, ${list.length - free} used` : ''}</div></div>
+      <button class="btn primary" data-action="invite-new"${adminState.invitesError ? ' disabled' : ''}>${ICON.plus} New code</button>
+    </div>`;
+  if (adminState.invitesError) return head + `<div class="invite-empty">${esc(adminState.invitesError)}</div>`;
+  if (!list) return head + '<div class="invite-empty">Loading codes…</div>';
+  if (!list.length) return head + '<div class="invite-empty">No codes yet. Make one with <b>New code</b> and send it (or its link) to the person you want to invite.</div>';
+  return head + `
+    <div class="invite-list">
+      ${list.map((i) => `
+      <div class="invite-row${i.used_at ? ' used' : ''}">
+        <div class="code">${esc(i.code)}</div>
+        <div class="info">
+          ${i.note ? `<div class="note">${esc(i.note)}</div>` : ''}
+          <div class="meta">${i.used_at
+            ? `Used by <b>${esc(i.used_by_email || 'a deleted account')}</b> · ${esc(fmtWhen(i.used_at))}`
+            : `<span class="chip free-chip">Free</span> Made ${esc(fmtWhen(i.created_at))}`}</div>
+        </div>
+        ${i.used_at ? '<div></div>' : `
+        <div class="actions">
+          <button class="btn small" data-action="invite-copy" data-id="${esc(i.code)}" title="Copy the code">Copy code</button>
+          <button class="btn small" data-action="invite-copy-link" data-id="${esc(i.code)}" title="Copy a sign-up link with the code filled in">Copy link</button>
+          <button class="btn small ghost danger-text" data-action="invite-delete" data-id="${esc(i.code)}" title="Delete this code">Delete</button>
+        </div>`}
+      </div>`).join('')}
+    </div>`;
+}
+
+async function newInviteCode() {
+  const m = openModal(`
+    ${modalHead('New invite code')}
+    <form class="modal-body" id="inv-form">
+      <div class="field">
+        <label for="inv-note">Who is it for? <span class="hint">— optional, only you see this</span></label>
+        <input type="text" id="inv-note" maxlength="200" placeholder="e.g. Marko from the car meet" autofocus>
+      </div>
+    </form>
+    <div class="modal-foot">
+      <button class="btn" data-close>Cancel</button>
+      <button class="btn primary" type="submit" form="inv-form">Create code</button>
+    </div>`, { className: 'small', dismissable: true });
+  $('#inv-form', m.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button[type=submit]', m.el);
+    btn.disabled = true;
+    try {
+      const code = await window.api.admin.createInvite($('#inv-note', m.el).value.trim());
+      m.close();
+      adminState.invites = null;
+      render();
+      showNewInvite(code);
+    } catch (err) {
+      btn.disabled = false;
+      toast('Could not create the code: ' + err.message, 6000);
+    }
+  });
+}
+
+function showNewInvite(code) {
+  const m = openModal(`
+    ${modalHead('Invite code ready')}
+    <div class="modal-body">
+      <div class="invite-big">${esc(code)}</div>
+      <p class="muted" style="margin:12px 0 0">Send the code, or the link — it opens the sign-up form with the code already filled in.
+        The code works once.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-copy-link>Copy link</button>
+      <button class="btn primary" data-copy-code>Copy code</button>
+    </div>`, { className: 'small', dismissable: true });
+  $('[data-copy-code]', m.el).addEventListener('click', async () => { if (await copyText(code)) { toast('Code copied'); m.close(); } });
+  $('[data-copy-link]', m.el).addEventListener('click', async () => { if (await copyText(inviteLink(code))) { toast('Link copied'); m.close(); } });
 }
 
 async function adminLoadGarage(userId) {
@@ -2856,7 +2958,7 @@ function renderAdmin() {
   return `
     <div class="view-inner">
       <div class="page-head">
-        <div><h1>Admin</h1><div class="sub">Registered users and their garages · read-only</div></div>
+        <div><h1>Admin</h1><div class="sub">Registered users and their garages (read-only) · invite codes</div></div>
         <div class="actions"><button class="btn" data-action="admin-refresh">Refresh</button></div>
       </div>
       <div class="garage-stats">
@@ -2880,6 +2982,7 @@ function renderAdmin() {
           </div>
         </div>`).join('')}
       </div>
+      ${renderInvites()}
     </div>`;
 }
 
@@ -2981,7 +3084,26 @@ function goBack() {
 
 const actions = {
   admin: () => { if (!window.api.admin) return; state.view = { name: 'admin' }; render(); $('#view').scrollTop = 0; },
-  'admin-refresh': () => { adminState.users = null; adminState.usersError = ''; adminState.garages.clear(); render(); },
+  'admin-refresh': () => {
+    adminState.users = null; adminState.usersError = ''; adminState.garages.clear();
+    adminState.invites = null; adminState.invitesError = '';
+    render();
+  },
+  'invite-new': () => newInviteCode(),
+  'invite-copy': async (code) => { if (await copyText(code)) toast('Code copied'); },
+  'invite-copy-link': async (code) => { if (await copyText(inviteLink(code))) toast('Link copied'); },
+  'invite-delete': async (code) => {
+    const ok = await confirmDialog({ title: 'Delete this invite code?', message: `<b>${esc(code)}</b> will stop working. Anyone you already sent it to won’t be able to sign up with it.`, confirmLabel: 'Delete code' });
+    if (!ok) return;
+    try {
+      await window.api.admin.deleteInvite(code);
+      adminState.invites = adminState.invites?.filter((i) => i.code !== code) || null;
+      render();
+      toast('Code deleted');
+    } catch (err) {
+      toast('Could not delete: ' + err.message, 6000);
+    }
+  },
   'admin-user': (id) => { state.view = { name: 'admin-user', userId: id }; render(); $('#view').scrollTop = 0; },
   'admin-car': (id) => { state.view = { name: 'admin-car', userId: state.view.userId, carId: id }; render(); $('#view').scrollTop = 0; },
   'admin-mod': (id) => {

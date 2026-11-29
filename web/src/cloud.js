@@ -236,6 +236,26 @@ const adminApi = {
   // [{ id, email, created_at, last_sign_in_at, is_admin, cars, mods, plan_items, photo_files, photo_bytes }]
   listUsers: async () => check(await supabase.rpc('admin_list_users')),
 
+  // Invite codes (supabase/006-invite-codes.sql).
+  // [{ code, note, created_at, used_at, used_by, used_by_email }] — free codes first, newest first.
+  listInvites: async () => check(await supabase.rpc('admin_list_invites')),
+  async createInvite(note) {
+    // TB-XXXX-XXXX from letters/digits that can't be mixed up (no 0/O, 1/I/L).
+    const ABC = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = crypto.getRandomValues(new Uint8Array(8));
+      const part = (a, b) => [...r.slice(a, b)].map((n) => ABC[n % ABC.length]).join('');
+      const code = `TB-${part(0, 4)}-${part(4, 8)}`;
+      const { error } = await supabase.from('invite_codes').insert({ code, note: note || null });
+      if (!error) return code;
+      if (error.code !== '23505') throw new Error(error.message); // 23505 = that code exists already: try another
+    }
+    throw new Error('Could not create a unique code — try again');
+  },
+  async deleteInvite(code) {
+    check(await supabase.from('invite_codes').delete().eq('code', code).is('used_at', null));
+  },
+
   // Another user's garage in the app's own format. Every image gets `_src`, a signed link to
   // that user's photo, so the normal image code can show it.
   async garage(userId) {

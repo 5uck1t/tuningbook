@@ -47,7 +47,9 @@ npm install
 npm run serve      # build and open http://127.0.0.1:5173
 ```
 
-Supabase setup: run `web/supabase/schema.sql` (then `002-photo-limits.sql`) in the SQL Editor.
+Supabase setup: run `web/supabase/schema.sql`, then the numbered files in order (`002-photo-limits.sql` …
+`006-invite-codes.sql`) in the SQL Editor. After `006`, sign-up is invite-only: admins make one-time
+codes under **Admin → Invite codes**.
 The project URL and publishable key are in `web/src/config.js` (both public by design).
 
 ## Desktop app
